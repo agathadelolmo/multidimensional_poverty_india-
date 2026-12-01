@@ -1,0 +1,554 @@
+---
+title: "Estudio de la autocorrelación espacial de la pobreza multidimensional y la migración laboral en los estados de India"
+author: "Ágatha del Olmo Tirado"
+date: today
+format:
+  html:
+    embed-resources: true
+    theme: zephyr
+    code-tools: true
+    toc: true
+    toc-depth: 4 
+    include-in-header: 
+    - text: |
+        <style>
+          body, p, .cell, .cell-output, .sourceCode {
+            text-align: justify !important;
+          }
+          h1.title, h2, h3, h4 {
+            text-align: left !important;
+          }
+          /* Centrar solo gráficos (imágenes dentro del output display) */
+          .cell-output-display:has(img),
+          .cell-output-display:has(svg) {
+            display: flex;
+            justify-content: center;
+          }
+        </style>
+execute:
+  warning: false
+---
+
+# Resumen
+
+Este trabajo analiza la distribución espacial de la pobreza multidimensional y la migración laboral en los estados de la India, centrándose en la detección de patrones de autocorrelación espacial. Utilizando datos provenientes del *National Multidimensional Poverty Index 2023* publicado por el Gobierno de la India, así como datos complementarios sobre migración laboral a partir del *censo de 2011*, se aplican técnicas de análisis espacial como el índice de Moran y el Análisis Local de Autocorrelación Espacial (LISA) para identificar agrupaciones significativas de valores altos y bajos. La finalidad es explorar si existen regiones geográficas en las que la pobreza y la migración laboral tienden a concentrarse, y cómo estas dos variables se relacionan espacialmente. La representación cartográfica, apoyada por visualizaciones interactivas mediante *tmap* y *leaflet* en R, permite ilustrar claramente los clústeres espaciales detectados. Los resultados muestran que los flujos migratorios interestatales en India están fuertemente influenciados por las desigualdades territoriales. Los estados más pobres, especialmente en el noreste, quedan al margen de la inmigración de carácter laboral. Esto refleja una migración orientada hacia zonas más desarrolladas, lo que podría contribuir a reforzar las disparidades existentes si no se corrige con políticas adecuadas. Este estudio pone de relieve el valor del análisis espacial como herramienta dentro de la inteligencia de datos para comprender y enfrentar problemas sociales complejos con una dimensión territorial clave.
+
+# Introducción
+
+India, con su vasta diversidad geográfica y socioeconómica, enfrenta desafíos persistentes relacionados con la pobreza y la migración laboral. A pesar de los avances económicos en las últimas décadas tras la crisis de 2008, las disparidades regionales en términos de desarrollo y oportunidades laborales han llevado a patrones complejos de pobreza y migración profesional. Algunos autores definen la movilidad laboral como causa de la pobreza, mientras otros critican que los primeros se basan en (y refuerzan) el sesgo político contra la (im)migración ([Arjan de Haan, 2011](https://www.researchgate.net/publication/239806625_Inclusive_growth_Labour_migration_and_poverty_in_India)).
+
+En este estudio se analizará si existe una verdadera autocorrelación espacial en los patrones de pobreza y migración laboral entre los estados de la India, así como la posible correlación entre ambas variables, y qué forma tiene esta relación. El análisis espacial permite identificar si las regiones geográficamente próximas tienden a compartir niveles similares de pobreza o flujos migratorios, lo cual podría evidenciar dinámicas estructurales subyacentes, como la concentración de oportunidades o la exclusión persistente de ciertos territorios en políticas de desarrollo laboral.
+
+En particular, el concepto de pobreza que se utiliza en este estudio es el de *pobreza multidimensional*. Este fue acuñado desde el Programa de las Naciones Unidas para el Desarrollo (UNDP) junto con la Iniciativa de Pobreza y Desarrollo Humano de Oxford (OPHI) con el objetivo de completar la definición de pobreza a través de un índice que abarca tres dimensiones: salud, educación y stándard de vida. Las dos primeras dimensiones cuentan con dos indicadores cada una: nutrición y mortalidad infantil por un lado, y años de escolarización y asistencia escolar por el otro. La tercera dimensión cuenta con seis indicadores de menor peso: combustible para cocinar, saneamiento, agua potable, electricidad, vivienda y activos. En su informe anual [Global MPI](https://ophi.org.uk/Publications/GMPI15-2024) presentan un total de ocho tablas que plasman los diferentes índices de pobreza multidimensional (MPI) desde diversas perspectivas: por grupos de edad, por género de la cabeza de familia, por áreas rurales y urbanas, y, en el caso específico de este estudio, por regiones subnacionales (tabla 8). Este índice aporta una visión más íntegra del bienestar (o falta de este) de los hogares, y es especialmente pertinente para un país con profundas desigualdades regionales como India.
+
+Respecto al concepto de migración utilizado en este estudio, hace referencia al número de personas que se mudaron de un estado al otro para trabajar y obtener empleo según el [censo de2011](https://pib.gov.in/PressReleasePage.aspx?PRID=1941077) (trabajadores migrantes) realizado por el Ministerio de Trabajo y Empleo. Sin embargo, es importante señalar que disponer de información más detallada sobre el tipo de empleo buscado enriquecería el análisis. En este sentido, algunos autores han subrayado que las personas migran tanto de hogares pobres como ricos, admitiendo que las razones de la migración y la naturaleza de los empleos que buscan son diferentes ([Amitabh Kundu y Niranjan Sarangi, 2007](https://www.jstor.org/stable/4419187)). Esta idea se complementa con estudios que destacan el aumento de la migración de trabajadores altamente cualificados hacia grandes núcleos urbanos, impulsados por la consolidación de una economía del conocimiento sobre el modelo industrial tradicional ([Sassen, 2012](https://www.sciencedirect.com/science/article/pii/S0264275124001495?ref=pdf_download&fr=RR-2&rr=939ed73c8f7c0311)). Por lo tanto, este estudio considera que la migración no es un fenómeno homogéneo, sino que presenta diversas formas y causas, lo cual puede influir en los patrones espaciales observados y en la interpretación de los resultados.
+
+El problema central de este estudio radica en comprender si existen patrones espaciales significativos en la distribución de la pobreza y la migración laboral en los estados de la India, es decir, si estos fenómenos muestran autocorrelación espacial y cómo se relacionan entre sí. Este estudio responde a las siguientes preguntas: *¿Existen clústeres espaciales de pobreza y migración laboral en India?* y *¿cuál es la relación entre ambos fenómenos?* Para responderlas, se plantean los siguientes objetivos específicos: (1) analizar la autocorrelación espacial de la pobreza multidimensional en los estados indios; (2) estudiar la autocorrelación espacial de la migración laboral entre estados; (3) identificar regiones que presentan simultáneamente altos o bajos valores en ambas variables; y (4) comparar los patrones espaciales encontrados con el fin de evaluar posibles correlaciones entre pobreza y migración a nivel regional.
+
+# Metodología
+
+Este trabajo adopta un enfoque cuantitativo y espacial para analizar la distribución de la pobreza multidimensional y la migración laboral entre los estados de la India. Para ello, se emplean herramientas de análisis espacial aplicadas a datos socioeconómicos, con el objetivo de detectar patrones de autocorrelación y posibles relaciones entre las dos variables de estudio.
+
+En cuanto a la fuente de los datos, los datos provienen de diversas fuentes oficiales:
+
+-   Para la pobreza: el *National Multidimensional Poverty Index – A Progress Review 2023*, publicado por NITI Aayog, que proporciona estimaciones subnacionales actualizadas.
+
+-   Para la migración: el Censo de 2011 del Ministerio de Trabajo y Empleo de India, concretamente datos sobre migración (recepción de migrantes) entre estados por motivo de empleo.
+
+-   La geometría espacial (shapefiles) de los estados proviene del paquete `geodata`.
+
+Se realiza una limpieza y combinación de los datos, vinculando las métricas socioeconómicas a las entidades espaciales a través del nombre del estado del shapefile (`NAME_1`). Se filtra por las variables clave obteniendo una base de datos con el nombre de cada estado, la tasa de pobreza multidimensional, el número de migrantes laborales y la geometría.
+
+Para evaluar la existencia de dependencia espacial, se calcula el estadístico Índice de Moran global para cada variable. Luego se aplica el análisis LISA (*Local Indicators of Spatial Association*) para identificar clústeres locales de alta y baja pobreza o migración.
+
+Se utilizan mapas temáticos (`tmap`) para representar los resultados del análisis LISA y la significancia estadística local. Para mejorar la interacción, se incluyen mapas dinámicos con `leaflet`.
+
+Finalmente, se explora la posible correlación espacial entre ambas variables. Se analiza si los clústeres de alta pobreza coinciden espacialmente con los de alta migración, lo que podría indicar desplazamientos forzados o migración por carencias estructurales.
+
+# Preproceso de los datos
+
+Antes de realizar cualquier análisis estadístico o espacial, es imprescindible disponer de una base de datos coherente, limpia y bien estructurada. Esta sección describe el proceso de adquisición, integración y depuración de los datos necesarios para el estudio de la relación entre pobreza multidimensional y migración laboral interestatal en la India.
+
+```{r, warning=FALSE}
+
+libs <- c("gridExtra","htmlwidgets","terra","tmap","rgeoda","geodata","tidyverse",
+          "mapSpain", "osmdata", "ggspatial", "dplyr", "readr", "readxl", 
+          "ggplot2", "RColorBrewer", "tidygeocoder", "stringi", "leaflet", 
+          "plotly", "dbscan", "leaflet.extras", "spatstat", "sp", "splancs", "sf")
+
+installed_libs <- libs %in% rownames(installed.packages())
+
+if (any(installed_libs == F)) {install.packages(libs[!installed_libs])}
+invisible(lapply(libs, library, character.only = T))
+
+rm(libs, installed_libs)
+
+```
+
+El primer paso del análisis consiste en preparar el entorno de trabajo y asegurarse de que todas las bibliotecas necesarias están disponibles. Para ello, se define un vector que contiene los nombres de los paquetes que serán utilizados a lo largo del estudio, entre los que se incluyen herramientas para el análisis espacial (`sf`, `sp`, `terra`, `tmap`), para la manipulación de datos (`dplyr`, `tidyverse`, `readr`, `readxl`) y para la visualización interactiva y estática (`ggplot2`, `leaflet`, `plotly`, entre otros).
+
+```{r}
+
+datos_india <- read_excel("./datafile.xls")
+datos_migracion <- read_delim("./immigration_india.csv", delim = ";")
+pop_india <- read_excel("./population_india.xlsx")
+
+```
+
+Posteriormente, se procede a la lectura de los conjuntos de datos que servirán de base para el análisis. En concreto, se importan tres archivos: *datafile.xls*, que contiene la información relacionada con el índice de pobreza multidimensional; *immigration_india.csv*, que incluye los datos sobre migración interna; y *population_india.xlsx*, que proporciona datos de la cantidad de población por estado. La lectura de estos archivos se realiza mediante las funciones `read_excel()` y `read_delim()`, lo que permite trabajar directamente con archivos en formato Excel y CSV sin necesidad de conversión previa.
+
+```{r}
+
+glimpse(datos_india)
+datos_india <- datos_india[c(1,3)]
+
+glimpse(datos_migracion)
+
+glimpse(pop_india)
+
+```
+
+Una vez cargados los datos, se lleva a cabo una primera exploración de las estructuras de los tres data frames mediante la función `glimpse()`, lo que permite verificar su contenido y estructura. En el caso de *datos_india*, se realiza además una limpieza inicial, seleccionando únicamente las dos columnas de interés: el nombre del estado (*State*) y el índice de pobreza (*Poverty_Ratio_2022_23*).
+
+```{r}
+
+india <- geodata::gadm(country="IND", level=1, path=tempdir())
+
+india_sf <- sf::st_as_sf(india)
+
+glimpse(india_sf)
+
+india_sf <- india_sf[-c(4,14,15,38,40),c(4,12)]
+```
+
+Cabe destacar que la región de Ladakh no se incluye como estado independiente en las bases de datos utilizadas. Aunque Ladakh se separó oficialmente del estado de Jammu y Cachemira en 2019, esta división no está reflejada en los datos geográficos disponibles. Por esta razón, en el análisis se ha decidido tratar Ladakh como parte de Jammu y Cachemira. Esta unificación se ha realizado previamente en Excel para evitar inconsistencias entre los datos y la geometría empleada en el estudio.
+
+En cuanto a los datos espaciales, se obtiene una capa administrativa de nivel 1 (es decir, correspondiente a los estados) de la India a través de la función `gadm()` del paquete `geodata`. Esta función descarga automáticamente la geometría de los límites administrativos desde fuentes oficiales y la guarda temporalmente. Posteriormente, se convierte este objeto a formato sf.
+
+Al examinar esta capa mediante `glimpse()`, se observa que existen algunas duplicaciones de entidades, especialmente en los estados de *Himachal Pradesh* y *Uttarakhand*, que aparecen tres veces cada uno debido a errores de duplicación en la base de datos geoespacial. Para resolver este problema, se eliminan manualmente cinco entradas correspondientes a estas duplicaciones, conservando únicamente aquellas que ocupan mayor extensión territorial. Además, de nuevo se seleccionan únicamente las columnas relevantes: el nombre del estado (*NAME_1*) y la geometría (*geometry*).
+
+```{r}
+
+india_completo <- india_sf %>%
+  left_join(datos_india, by = c("NAME_1" = "State"))%>%
+  left_join(datos_migracion, by = c("NAME_1" = "State")) %>% 
+  left_join(pop_india, by = c("NAME_1" = "State"))%>%
+  mutate(tasa = round(Persons/Population*100,2))
+
+```
+
+Una vez depurados y homogeneizados los datos tabulares y espaciales, se procede a la fusión de todos ellos en un único objeto espacial utilizando la función `left_join()`. Este objeto, denominado *india_completo*, contiene la geometría de cada estado junto con las variables estadísticas provenientes de los tres conjuntos de datos originales. Las uniones se realizan tomando como clave ajena el nombre del estado, asegurando la correcta correspondencia entre las entidades espaciales y los datos asociados.
+
+Tras realizar las uniones, se crea una nueva variable denominada *tasa*, que representa la tasa de migración relativa, calculada como el porcentaje de personas migrantes sobre la población total de cada estado. Esta variable se obtiene mediante una operación aritmética sencilla dentro de la función `mutate()`, redondeando el resultado a dos decimales.
+
+```{r}
+
+sum(is.na(india_completo))
+
+```
+
+Finalmente, se realiza una verificación de calidad de los datos mediante la función `sum(is.na(india_completo))`, que permite identificar cuántos valores perdidos (NA) existen en el conjunto final. Este paso es fundamental para asegurar la integridad de los datos antes de pasar a las etapas de análisis exploratorio y visualización.
+
+# Análisis Exploratorio
+
+Una vez integrada y depurada la base de datos espacial con las variables de interés, se procede a la etapa de análisis exploratorio. Esta fase tiene como objetivo identificar tendencias generales, patrones geográficos y posibles valores atípicos que pudieran influir en las siguientes etapas del análisis espacial y estadístico. Además, permite evaluar visualmente la distribución de las variables y explorar posibles relaciones entre ellas.
+
+```{r}
+
+glimpse(india_completo)
+
+summary(india_completo$Poverty_Ratio_2022_23)
+summary(india_completo$tasa)
+
+```
+
+El análisis comienza con una inspección básica de la estructura del conjunto de datos final, mediante la función `glimpse()`, la cual permite verificar que las variables han sido correctamente fusionadas. Acto seguido, se obtienen resúmenes estadísticos básicos de las dos variables principales con `summary()`. que permiten observar el rango, la media y la dispersión de los datos, y constituyen una primera aproximación cuantitativa al fenómeno bajo estudio.
+
+En el caso de la pobreza, el valor mínimo registrado es de apenas 0,37%, mientras que el máximo alcanza un 26,59%. La mediana se sitúa en 5,575%, lo cual indica una distribución asimétrica positiva: existen algunos estados con niveles de pobreza considerablemente más elevados que el resto. La variable de migración presenta un comportamiento similar en términos de asimetría. Con una mediana situada en 4,18%, tiene un valor máximo en 30,37%, que resulta marcadamente más alto que el resto de la distribución, lo cual sugiere la presencia de al menos un estado con una intensidad migratoria excepcionalmente alta. Este fenómeno será explorado con mayor detalle en la detección de valores atípicos.
+
+Estos primeros resultados sugieren que tanto la pobreza como la migración laboral están distribuidas de forma desigual en el territorio indio, lo cual refuerza la pertinencia de utilizar métodos espaciales para analizar patrones de concentración o autocorrelación.
+
+```{r}
+
+ggplot(india_completo) +
+  geom_sf(aes(fill = Poverty_Ratio_2022_23)) +
+  scale_fill_viridis_c(option = "magma", direction = -1) +
+  labs(title = "Pobreza Multidimensional en India (2022-23)",
+       fill = "Headcount (%)") +
+  theme_minimal()
+
+```
+
+A continuación, se desarrollan visualizaciones temáticas que permiten apreciar espacialmente la distribución de estas variables. En primer lugar, se construye un mapa coroplético utilizando `ggplot2`, donde se representa la proporción de pobreza en cada estado mediante una escala de color continua. Esta representación permite detectar de forma inmediata las zonas del país con mayores concentraciones de pobreza, facilitando la identificación de clústeres o gradientes regionales.
+
+En un análisis preliminar, se observa una concentración de ratios de pobreza multidimensional altos en el este de India, mientras que en el sur y norte no se detectan valores tan altos.
+
+```{r}
+
+centroids <- st_centroid(india_completo)
+coords <- st_coordinates(centroids)
+centroids_df <- cbind(centroids, coords)
+
+ggplot() +
+  geom_sf(data = india_completo, fill = "grey90", color = "white") +
+  geom_point(data = centroids_df, 
+             aes(x = X, y = Y, color = tasa, size = tasa), 
+             show.legend = c(size = FALSE)) +
+  scale_color_viridis_c(option = "magma", direction = -1, alpha=0.7) +
+  scale_size(range = c(1, 10)) +
+  theme_minimal() +
+  labs(title = "Tasa de migración por estado - Censo 2011",
+       color = "Tasa", size = "Tasa")
+
+rm(centroids, coords, centroids_df)
+
+```
+
+La segunda visualización se centra en la tasa de migración laboral. En este caso, se opta por un enfoque simbólico proporcional, en el cual se representan los centroides de cada estado mediante buffers cuyo tamaño y color están determinados por la magnitud de la tasa migratoria. Para ello, se calculan previamente los centroides geométricos de los polígonos mediante `st_centroid()`, y se extraen sus coordenadas. Estos símbolos permiten destacar visualmente los estados con mayor intensidad migratoria incluso si su tamaño es mínimo, como es el caso de Daman y Diu (el único círculo negro).
+
+Este gráfico nos muestra una mayor tasa de migración en el estado de Daman y Diu, en el estado insular de Andaman y Nicobar, y una menor tasa por la zona del este de la península. Más adelante se investiga si estos fenómenos implican un clustering y son significativos.
+
+```{r}
+
+umbral_superior_poverty <- mean(india_completo$Poverty_Ratio_2022_23) + 3 * sd(india_completo$Poverty_Ratio_2022_23)
+umbral_inferior_poverty <- mean(india_completo$Poverty_Ratio_2022_23) - 3 * sd(india_completo$Poverty_Ratio_2022_23)
+
+outliers_poverty <- india_completo %>%
+  filter(Poverty_Ratio_2022_23 < umbral_inferior_poverty | Poverty_Ratio_2022_23 > umbral_superior_poverty)
+
+print(outliers_poverty[, c("NAME_1", "Poverty_Ratio_2022_23")])
+
+
+umbral_superior_migration <- mean(india_completo$tasa) + 3 * sd(india_completo$tasa)
+umbral_inferior_migration <- mean(india_completo$tasa) - 3 * sd(india_completo$tasa)
+
+outliers_migration <- india_completo %>%
+  filter(tasa < umbral_inferior_migration | tasa > umbral_superior_migration)
+
+print(outliers_migration[, c("NAME_1", "tasa")])
+
+rm(umbral_superior_migration, umbral_inferior_migration, 
+   umbral_superior_poverty, umbral_inferior_poverty,
+   outliers_migration, outliers_poverty)
+```
+
+Posteriormente, se lleva a cabo una detección de valores atípicos mediante el criterio clásico de tres desviaciones estándar respecto a la media. Se calcula un umbral superior e inferior tanto para la pobreza como para la tasa de migración, y se filtran aquellos estados cuyos valores exceden dichos límites. Este procedimiento tiene como finalidad identificar observaciones extremas que podrían distorsionar el análisis posterior. Los outliers detectados se imprimen en consola para su evaluación. En el caso concreto de la variable `tasa`, se detecta un estado cuya tasa de migración resulta extraordinariamente alta en comparación con el resto: Daman and Diu, tal como se esperaba tras el estudio preliminar con los mapas. Este territorio, de pequeña extensión y características socioeconómicas particulares, presenta un comportamiento atípico que afecta desproporcionadamente los resultados globales.
+
+```{r}
+
+ggplot(india_completo, aes(Poverty_Ratio_2022_23, tasa)) +
+ geom_point()+
+  labs(title = "Relación entre Pobreza Multidimensional y Migración (con outlier)") +
+  theme_minimal()
+
+```
+
+En el gráfico se observa cómo el valor atípico en la variable de migración genera una distorsión visual. La mayoría de las observaciones quedan concentradas en el rango inferior del eje *y*, lo que dificulta percibir con claridad la relación entre ambas variables. Este tipo de outlier puede enmascarar patrones relevantes o inducir a interpretaciones erróneas.
+
+```{r}
+
+india_completo <- india_completo[-9,]
+
+```
+
+Dado su carácter singular y el potencial efecto distorsionador sobre los análisis estadísticos y espaciales, se decide excluir este estado del conjunto de datos mediante la eliminación directa de la observación correspondiente en el objeto `india_completo`. Esta decisión se justifica no sólo por su carácter outlier, sino también por su reducido tamaño territorial y su especificidad demográfica, que lo convierten en un caso excepcional que puede comprometer los resultados.
+
+```{r}
+
+ggplot(india_completo, aes(Poverty_Ratio_2022_23, tasa)) +
+ geom_point()+
+  labs(title = "Relación entre Pobreza Multidimensional y Migración (sin outlier)") +
+  theme_minimal()
+
+```
+
+Tras la eliminación del valor atípico, la dispersión de los datos se presenta de forma más clara y representativa. Se evidencia una relación aparentemente indirecta entre la pobreza multidimensional y la tasa de migración laboral. Esta observación será confirmada o matizada mediante el cálculo del coeficiente de correlación.
+
+```{r}
+
+cor(india_completo$tasa, india_completo$Poverty_Ratio_2022_23)
+
+```
+
+Finalmente, se evalúa la relación entre las dos variables principales mediante el cálculo del coeficiente de correlación de Pearson, `cor()`, que mide la asociación lineal entre la tasa de migración y la proporción de pobreza multidimensional. Este valor ofrece una primera aproximación sobre el grado y dirección del vínculo entre ambas variables, lo que resulta fundamental para decidir la conveniencia de aplicar análisis estadísticos más sofisticados, como la autocorrelación espacial o modelos de regresión espacial. Su rango oscila entre -1 y +1, ambos implicarían que las variables están completamente correlacionadas, el primero en sentido contrario y el segundo de forma directa, aunque un valor tan alto levanta sospechas de multicolinealidad.
+
+La correlación de -0.51 indica una relación negativa moderada-alta entre ambas variables que refuerza la hipótesis planteada previamente: hay un boom de migración interna impulsada por el traslado de trabajadores hacia los centros económicos más desarrollados del país. Algunos autores culpan de la migración laboral masiva al desempleo involuntario en las zonas más pobres, lo que indica una insuficiencia de oportunidades laborales y educativas y un sistema deficiente, especialmente en el noreste ([Reimeingam Marchang, 2017](https://www.researchgate.net/publication/337414886_OUT-MIGRATION_FROM_NORTH_EASTERN_REGION_TO_CITIES_UNEMPLOYMENT_EMPLOYABILITY_AND_JOB_ASPIRATION)). Y cabe recordar que no siempre son los más pobres quienes migran, y muchas veces la pobreza constituye precisamente una trampa que impide siquiera acceder a oportunidades fuera del estado de origen, que si bien a nivel individual y familiar la migración es intencionada y generalmente mejora los medios de vida, a nivel macro, existen barreras continuas contra la movilidad ([Arjan de Haan, 2011](https://d1wqtxts1xzle7.cloudfront.net/33508988/IJLE_02-Arjan_De_Haan-libre.pdf?1397968362=&response-content-disposition=inline%3B+filename%3DINCLUSIVE_GROWTH_LABOUR_MIGRATION_AND_PO.pdf&Expires=1746231283&Signature=byODq-iv-XKKrO2mktOaFfsBYzBHieE7Ra26EqI4mKAAJ9LTLU4ua09M3XJ~-wi-L~2Iur4trSmoVdPGwnTNrd72t1cfN5WC5j5~LuYYicvJdXlfxGo-7ASn8qtcuu2~sBnPXDLxU3YAk9zpEtC6zM3DX38Ty2k1hVieTAtPU8Tqdk8wj9lS0GCL8V6bWI5k72SWrsKrF2MlxclGks5M023yzShSVIo6Qg26txhaQbDikmnIUC9uHdgK~xdN0LclvK4IPGnBGK9DAHOFfLrgWcZK5xFE5cqae1GBvaqLnCTVxrtEsW~DpudfxkECYtjqJBJ2RVaBy~8KoVTqUDrDrg__&Key-Pair-Id=APKAJLOHF5GGSLRBV4ZA)), es decir, además del desempleo, la gentrificación está alentando a los trabajadores altamente cualificados y con un salario generoso a buscar trabajo a estados más ventajosos.
+
+# Resultados
+
+Una vez completado el análisis exploratorio, se procede a evaluar la existencia de autocorrelación espacial en las dos variables de interés para descubrir si esta correlación se ve influenciada en parte por su zona geográfica, detectando agrupaciones estatales de valores altos y bajos, y estados que se considerarían outliers comparados con sus vecinos.
+
+```{r}
+
+wr <- spdep::poly2nb(india_completo, queen = FALSE)
+ww <- spdep::nb2listw(wr, style = "W", zero.policy = TRUE)
+
+```
+
+Para ello se construye una matriz de contigüidad de tipo rook, que considera como vecinos a aquellos estados que comparten todo un borde, no simplemente un vértice (`rook=TRUE`) para aplicar los estadísticos globales y locales de Moran.
+
+```{r}
+
+spdep::moran.test(india_completo$Poverty_Ratio_2022_23, listw=ww)
+
+```
+
+El valor del estadístico de Moran’s I para la variable *Poverty_Ratio_2022_23* es de 0.43, con una desviación estándar de 3.6 . Si fuera completamente aleatorio, esperaríamos un valor del índice de -0.033 pero el valor-p de casi 0, indica un resultado altamente significativo, hay muy poca probabilidad de obtener un índice de moran igual o mayor simplemente por azar, es decir, se rechaza la hipótesis nula de aleatoriedad espacial y se concluye que existe autocorrelación espacial significativa.
+
+```{r}
+
+par(mar = c(2,2,1,2))
+{spdep::moran.plot(india_completo$Poverty_Ratio_2022_23,listw=spdep::nb2listw(wr, style = "W", zero.policy = TRUE), col="blue")
+title(main = "Diagrama de dispersión de Moran - Pobreza multidimensional")}
+
+```
+
+El test de Moran se puede estudiar a nivel local para encontrar clusters regionales. Se realiza un gráfico de dispersión de Moran con la función `moran.plot`, que muestra la relación entre la tasa de incidencia de la variable de interén en un estado (*eje x*) y la media de la tasa de incidencia de sus zonas vecinas (*eje y*). Los puntos que se encuentran en el cuadrante de arriba izquierda y abajo derecha representan a los estados que son muy diferentes respecto a sus vecinos, en el primer caso serían estados de valores bajos rodeados de valores altos, y en el segundo, estados de valores altos rodeados de valores bajos.
+
+```{r}
+
+spdep::moran.test(india_completo$tasa, listw=ww)
+
+```
+
+En contraste, el Moran’s I para la tasa de migración laboral es de 0.08, con una desviación estándar de 0.89 y un p-valor de 0.19. Este valor no es estadísticamente significativo a ningún nivel, por lo que no se puede rechazar la hipótesis alternativa de autocorrelación espacial, no hay evidencia suficiente para afirmar que los estados con altas tasas migratorias estén geográficamente agrupados. Esto sugiere que la migración responde a dinámicas más heterogéneas y posiblemente menos estructuradas territorialmente que la pobreza.
+
+Este hallazgo es relevante, si bien se esperaría que las regiones con condiciones económicas similares también compartieran dinámicas migratorias, en la práctica la movilidad puede estar más influida por factores no espaciales como redes sociales, políticas estatales, acceso a transporte o características del mercado laboral.
+
+```{r}
+
+par(mar = c(2,2,1,2))
+{spdep::moran.plot(india_completo$tasa,listw=spdep::nb2listw(wr, style = "B", zero.policy = TRUE), col="blue")
+title(main = "Diagrama de dispersión de Moran - Tasa de migración")}
+
+```
+
+En el gráfico de dispersión de Moran de la tasa de migración laboral se aprecia que los estados no tienen un patrón tan claro como con la pobreza multidimensional, no siguen de forma tan clara la recta con pendiente igual al índice de Moran, lo cual refuerza que la autocorrelación espacial no es lo suficientemente significativa para concluir que el índice no se ha dado por aleatoriedad.
+
+```{r}
+w <- queen_weights(india_completo)
+
+lisa_poverty <- local_moran(w, india_completo['Poverty_Ratio_2022_23'])
+lisa_migration <- local_moran(w, india_completo['tasa'])
+
+```
+
+Ahora, se realizan los mapas LISA para visualizar las áreas significativas en función de las relaciones espaciales entre pobreza y migración utilizando el objeto de pesos espaciales w. Para ello, se utiliza la función `lisa_clusters` para identificar los clusters espaciales y la significancia de cada área.
+
+```{r}
+india_completo <- st_transform(india_completo, crs = 4326)
+
+india_lisa_migration <- india_completo %>%
+  mutate(value = lisa_clusters(lisa_migration),
+         type = "LISA")
+
+india_signif_migration <- india_completo %>%
+  mutate(value = cut(lisa_pvalues(lisa_migration),
+                     breaks = c(0, 0.001, 0.01, 0.05, 1),
+                     labels = c("p < 0.001", "p < 0.01", "p < 0.05", "NS")),
+         type = "Significance")
+
+map_data_migration <- rbind(india_lisa_migration, india_signif_migration)
+
+
+india_lisa_poverty <- india_completo %>%
+  mutate(value = lisa_clusters(lisa_poverty),
+         type = "LISA")
+
+india_signif_poverty <- india_completo %>%
+  mutate(value = cut(lisa_pvalues(lisa_poverty),
+                     breaks = c(0, 0.001, 0.01, 0.05, 1),
+                     labels = c("p < 0.001", "p < 0.01", "p < 0.05", "NS")),
+         type = "Significance")
+
+map_data_poverty <- rbind(india_lisa_poverty, india_signif_poverty)
+
+```
+
+En primer lugar, el objeto espacial que contiene los datos de los estados de la India (`india_completo`) es transformado al sistema de referencia EPSG:4326, también conocido como WGS 84. Este sistema de coordenadas geográficas es el estándar utilizado en plataformas cartográficas interactivas como Leaflet y garantiza una correcta visualización de los polígonos.
+
+A continuación, se generan las variables que representan los clusters LISA tanto para la pobreza como para la migración. Se utiliza la función `lisa_clusters()` para asignar a cada estado una categoría correspondiente al tipo de autocorrelación espacial local detectada. Estas categorías son almacenadas en una nueva variable `value` dentro del objeto espacial, y se añade una etiqueta adicional `type = "LISA"` para distinguir esta capa de la de significación.
+
+Paralelamente, se generan capas adicionales que reflejan el nivel de significancia estadística asociado a los valores LISA. Para ello, se utiliza la función `lisa_pvalues()` para extraer los p-valores correspondientes, que posteriormente se agrupan mediante la función `cut()` en los intervalos más comunes: al 0.1% (*p \< 0.001*), al 1% (*p \< 0.01*), al 5% (*p \< 0.05*) y no significativo (*NS*). Esto permite representar visualmente qué estados presentan una autocorrelación espacial estadísticamente significativa. Esta información se incorpora como una nueva variable `value` y se clasifica con la etiqueta `type = "Significance"`.
+
+Finalmente, se combinan las capas correspondientes a los clusters LISA y a los niveles de significancia en un único objeto espacial para cada variable de estudio (`map_data_migration` y `map_data_poverty`) mediante la función `rbind()`, que permite agrupar ambas representaciones analíticas en una estructura común.
+
+```{r}
+lisa_levels <- c("High-High", "High-Low", "Isolated", "Low-High", "Low-Low", "Not significant")
+sig_levels <- c("p < 0.01", "p < 0.05", "NS")
+
+pal_lisa <- colorFactor(
+  palette = c("red", "#ffb19a", "grey", "#99A2F2", "blue", "#d3d3d3"),
+  levels = lisa_levels)
+
+pal_sig <- colorFactor(
+  palette = c("#006400", "#90EE90", "#d3d3d3"),
+  levels = sig_levels)
+```
+
+Una vez definidos los niveles, se asocian con colores específicos que serán utilizados posteriormente en los mapas interactivos mediante la función `colorFactor()`. Para los valores LISA, se selecciona una gama cromática que facilita la identificación visual de los distintos tipos de clusters espaciales siendo los azules estados con valores bajos y los rojos altos, y los colores fuertes rodeados de vecinos con valores similares. Para los niveles de significancia, se emplean tonos de verde para denotar distintos grados de significancia, el verde oscuro para el 1% y el claro para el 5%. En ambos casos se usa el gris para representar la ausencia de significancia, además de un gris más oscuro para colorear los estados aislados.
+
+```{r}
+
+map_data_poverty <- map_data_poverty %>% 
+  mutate(value2 = case_when(
+    value == 0 ~ "Not significant",
+    value == 1 ~ "High-High",
+    value == 2 ~ "Low-Low",
+    value == 3 ~ "Low-High",
+    value == 4 ~ "High-Low",
+    value == 6 ~ "Isolated",
+    TRUE ~ value
+  ))
+
+map_data_migration <- map_data_migration %>% 
+  mutate(value2 = case_when(
+    value == 0 ~ "Not significant",
+    value == 1 ~ "High-High",
+    value == 2 ~ "Low-Low",
+    value == 3 ~ "Low-High",
+    value == 4 ~ "High-Low",
+    value == 6 ~ "Isolated",
+    TRUE ~ value
+  ))
+
+```
+
+Para facilitar la interpretación de los resultados del análisis LISA, se transforma la variable categórica `value`—que representa los distintos tipos de agrupamientos espaciales detectados—en etiquetas textuales más comprensibles, almacenadas en una nueva variable `value2`.
+
+Esta recodificación se realiza utilizando la función `case_when()` del paquete `dplyr`. Las categorías definidas permiten interpretar de forma clara la naturaleza de la autocorrelación espacial presente en cada unidad espacial (estado). Los distintos niveles y su significado son los siguientes:
+
+-   **Not significant**: El valor del estadístico de LISA para el estado no es estadísticamente significativo (p-valor \> 0.1), lo que indica que no hay evidencia suficiente para afirmar que existe autocorrelación espacial en esa unidad.
+
+-   **High-High**: El estado presenta un valor alto de la variable analizada (ya sea pobreza o migración) y está rodeado por otros estados con valores igualmente altos. Este patrón indica un cluster espacial de alta intensidad, es decir, una concentración regional del fenómeno en niveles elevados.
+
+-   **Low-Low**: El estado presenta un valor bajo de la variable analizada y sus vecinos también muestran valores bajos. Este patrón sugiere un cluster de baja intensidad, o concentración regional de valores bajos del fenómeno.
+
+-   **Low-High**: El estado tiene un valor bajo de la variable, pero está rodeado por vecinos con valores altos. Esto indica la presencia de un outlier espacial negativo, es decir, una región que difiere significativamente del contexto regional.
+
+-   **High-Low**: El estado tiene un valor alto de la variable, mientras que sus vecinos tienen valores bajos. Se interpreta como un outlier espacial positivo, reflejando una anomalía local dentro de un entorno con valores generalmente bajos.
+
+-   **Isolated**: El estado no tiene vecinos definidos en la matriz de contigüidad espacial `w`, está aislado. Esto se debe a condiciones geográficas (por ejemplo, un territorio insular) y por lo tanto no se puede calcular la autocorrelación local.
+
+```{r}
+#| code-fold: true
+#| code-summary: "Mostrar código"
+
+leaflet() %>%
+  addTiles() %>%
+
+  addControl(
+    html = "<strong>Clústeres espaciales de pobreza en India</strong>",
+    position = "topright"
+  ) %>%
+
+
+  # Capa LISA
+  addPolygons(data = subset(map_data_poverty, type == "LISA"),
+              fillColor = ~pal_lisa(value2),
+              color = "black", weight = 1,
+              fillOpacity = 0.8,
+              group = "LISA",
+              label = ~paste(NAME_1, value2)) %>%
+
+  # Capa Significance
+  addPolygons(data = subset(map_data_poverty, type == "Significance"),
+              fillColor = ~pal_sig(value2),
+              color = "black", weight = 1,
+              fillOpacity = 0.8,
+              group = "Significance",
+              label = ~paste(NAME_1, value2)) %>%
+
+  # Control de capas
+  addLayersControl(
+    baseGroups = c("LISA", "Significance"),
+    options = layersControlOptions(collapsed = FALSE)
+  )
+
+```
+
+El análisis espacial mediante indicadores LISA ha permitido identificar con claridad la existencia de una diferenciación regional muy marcada en la distribución de la pobreza dentro del territorio indio. Los resultados muestran un patrón espacial de autocorrelación significativa, en el que destaca de forma particular el contraste entre el noreste y el sur del país.
+
+En la región noreste de India, que incluye estados como Bihar, West Bengal, Uttar Pradesh y Jharkhand, se observa la presencia de clusters significativos del tipo High-High. Este patrón refleja una fuerte concentración de pobreza: en estos estados no solo se registran valores altos del indicador de pobreza, sino que además los estados vecinos presentan también niveles elevados, generando un núcleo geográfico homogéneo de desventaja socioeconómica.
+
+En contraposición, el sur del país, especialmente estados como Tamil Nadu, Kerala y Karnataka, muestra una agrupación clara de clusters del tipo Low-Low, lo que indica niveles sistemáticamente bajos de pobreza tanto en estos territorios como en sus vecinos inmediatos. Estos clusters son además altamente significativos desde el punto de vista estadístico, lo que refuerza la hipótesis de que se trata de regiones prósperas y relativamente homogéneas en términos de bienestar.
+
+Este contraste norte-sur refleja disparidades regionales profundas en India, las cuales podrían estar vinculadas a múltiples factores históricos, políticos y económicos, como la distribución de la inversión pública, el desarrollo industrial, el nivel de alfabetización, el acceso a servicios básicos y las dinámicas demográficas. Además, los resultados refuerzan la necesidad de políticas territoriales diferenciadas: mientras que en el noreste puede ser necesaria una intervención intensiva orientada a romper los círculos de pobreza, el sur podría beneficiarse de estrategias orientadas a mantener y fortalecer su resiliencia económica.
+
+```{r}
+#| code-fold: true
+#| code-summary: "Mostrar código"
+
+leaflet() %>%
+  addTiles() %>%
+
+    addControl(
+    html = "<strong>Clústeres espaciales de migración en India</strong>",
+    position = "topright"
+  ) %>%
+
+  addPolygons(data = subset(map_data_migration, type == "LISA"),
+              fillColor = ~pal_lisa(value2),
+              color = "black", weight = 1,
+              fillOpacity = 0.8,
+              group = "LISA",
+              label = ~paste(NAME_1, value2)) %>%
+
+  addPolygons(data = subset(map_data_migration, type == "Significance"),
+              fillColor = ~pal_sig(value2),
+              color = "black", weight = 1,
+              fillOpacity = 0.8,
+              group = "Significance",
+              label = ~paste(NAME_1, value2)) %>%
+
+  # Control de capas
+  addLayersControl(
+    baseGroups = c("LISA", "Significance"),
+    options = layersControlOptions(collapsed = FALSE)
+  )
+
+```
+
+El análisis LISA aplicado a las tasas de migración interestatal revela un patrón geoespacial menos homogéneo que el observado para la pobreza, aunque siguen destacando zonas significativas de concentración, especialmente en el noreste y el norte del país.
+
+En la región noreste de India, se identifican clusters del tipo Low-Low, que indican niveles bajos de migración tanto en los estados como en sus territorios vecinos. Estados como Bihar y Jharkhand destacan en esta categoría. Jharkhand, en particular, presenta un valor altamente significativo (p \< 0.01), lo que sugiere que la baja migración no es una característica aleatoria, sino una dinámica estructural de esta región. Una excepción destacable dentro del noreste es el estado de Mizoram, que aparece como un cluster High-Low, lo cual implica que, aunque su nivel de migración es relativamente alto, sus vecinos presentan niveles bajos. Este tipo de configuración sugiere que Mizoram es un outlier regional, posiblemente influenciado por condiciones sociopolíticas particulares, como su localización fronteriza con Vietnam
+
+En el norte del país, el estado de Haryana aparece como otro outlier espacial, caracterizado por un patrón Low-High: registra una tasa de migración baja, en contraste con sus vecinos inmediatos que presentan valores más altos. Este resultado, significativo al nivel del 5%, indica que Haryana se comporta de manera atípica en su contexto regional, lo cual podría estar relacionado con políticas locales o con el mercado laboral.
+
+# Conclusiones
+
+Este análisis espacial ha permitido revelar patrones territoriales clave en la relación entre pobreza y recepción de migrantes interestatales en India. A nivel global, sin tener en cuenta la geolocalización, se identificó una correlación negativa moderada (-0.5) entre pobreza y migración, lo que indica que los estados con menor nivel de pobreza tienden a recibir más migrantes interestatales.
+
+No obstante, este patrón global no es homogéneo. El análisis local mediante el estadístico LISA permite observar cómo esta relación varía espacialmente. En el caso de la pobreza, se observa una clara segmentación territorial. El sur del país conforma un cluster de baja pobreza (Low-Low), significativamente distinto de regiones como el noreste, donde se concentran altos niveles de pobreza (High-High).
+
+Respecto a la migración interestatal recibida, los resultados muestran patrones más dispersos. El noreste tiende a conformar un cluster de baja recepción de migrantes (Low-Low), con la excepción de Mizoram, que actúa como un outlier positivo (High-Low), recibiendo más migrantes que sus vecinos. Haryana en el norte también destaca como un outlier negativo (Low-High), con baja recepción de migrantes pese a estar rodeado de estados con alta migración.
+
+Este panorama sugiere que la migración interestatal en India está orientada hacia los estados más desarrollados, con menores niveles de pobreza. En este sentido, la pobreza impide a ciertos territorios convertirse en destinos atractivos, al no ofrecer oportunidades económicas o condiciones de vida adecuadas, y los estados del oeste y del sur están muy por delante de los del este y del noreste en muchos parámetros de desarrollo. Esta creciente disparidad socioeconómica ha provocado una migración forzada desde las regiones del este y el noreste hacia el oeste y el sur del país ([NITI Tantra, 2013](https://nititantra.com/wp-content/uploads/2024/08/Economic-Growth-in-North-East-India_-Challenges-Strategies.pdf)).
+
+En conjunto, los análisis globales y locales refuerzan la idea de que los flujos migratorios son reflejo de las desigualdades estructurales regionales. Las zonas con mejores condiciones socioeconómicas actúan como polos de atracción, mientras que regiones más pobres y aisladas permanecen al margen de estas dinámicas, perpetuando su situación de desventaja. Este tipo de evidencia es crucial para diseñar políticas públicas orientadas a equilibrar el desarrollo territorial y promover una movilidad inclusiva y equitativa.
+
+# Referencias
+
+-   Global Multidimensional Poverty Index 2024: Poverty amid conflict \| OPHI. <https://ophi.org.uk/Publications/GMPI15-2024>
+
+-   State-wise Details of Multidimensional Poverty in India Estimates from 2013-14 to 2022-23. <https://www.data.gov.in/resource/state-wise-details-multidimensional-poverty-india-estimates-2013-14-2022-23>
+
+-   FieldMaps — Humanitarian Maps & Data. <https://fieldmaps.io/data/geoboundaries>
+
+-   GADM. <https://gadm.org/formats.html>
+
+-   Error in nb2listw(W.nb, style = “W”) : Empty neighbour sets found - General - Posit Community. Posit Community. [https://forum.posit.co/t/error-in-nb2listw-w-nb-style-w-empty-neighbour-sets-found/96922. Published February 22, 2021](https://forum.posit.co/t/error-in-nb2listw-w-nb-style-w-empty-neighbour-sets-found/96922.%20Published%20February%2022,%202021)
+
+-   \[Ctb RJH \[Cre A Márcia Barbosa \[Ctb\], Aniruddha Ghosh \[Ctb\], Alex Mandel. Administrative boundaries. [https://rdrr.io/github/rspatial/geodata/man/gadm.html. Published February 12, 2025](https://rdrr.io/github/rspatial/geodata/man/gadm.html.%20Published%20February%2012,%202025)
+
+-   NITI Aayog. (2023). *National Multidimensional Poverty Index: A Progress Review 2023*. Government of India. <https://www.niti.gov.in/sites/default/files/2023-08/India-National-Multidimentional-Poverty-Index-2023.pdf>
+
+-   Migration of labour in the country. <https://pib.gov.in/PressReleasePage.aspx?PRID=1941077>
+
+-   State/UT-wise Number of Persons who moved in for work and Employment (Migrant Workers) as per Census , 2011. <https://www.data.gov.in/resource/stateut-wise-number-persons-who-moved-work-and-employment-migrant-workers-census-2011>
+
+-   Marchang, Reimeingam. (2017). OUT-MIGRATION FROM NORTH EASTERN REGION TO CITIES: UNEMPLOYMENT, EMPLOYABILITY AND JOB ASPIRATION. <https://www.researchgate.net/publication/337414886_OUT-MIGRATION_FROM_NORTH_EASTERN_REGION_TO_CITIES_UNEMPLOYMENT_EMPLOYABILITY_AND_JOB_ASPIRATION>
+
+-   Local Moran’s I statistic — localmoran. <https://r-spatial.github.io/spdep/reference/localmoran.html#ref-usage.>
+
+-   NITI Tantra (2013). Economic Growth in North-East India: Challenges and Strategies <https://nititantra.com/wp-content/uploads/2024/08/Economic-Growth-in-North-East-India_-Challenges-Strategies.pdf>
