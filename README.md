@@ -2,8 +2,8 @@
 
 Spatial analysis of whether multidimensional poverty and interstate labour migration cluster geographically across Indian states, and how the two are related.
 
-**Report (English):** [https://agathadelolmo.github.io/portfolio/projects/paper_en.pdf]
-**Report (Spanish):** [https://agathadelolmo.github.io/portfolio/proyectos/paper_es.pdf]
+**Report (English):** (https://agathadelolmo.github.io/portfolio/projects/paper_en.pdf)
+**Report (Spanish):** (https://agathadelolmo.github.io/portfolio/proyectos/paper_es.pdf)
 
 ## Research questions
 
