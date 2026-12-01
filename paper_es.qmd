@@ -1,0 +1,317 @@
+---
+title: "Pobreza multidimensional y migración laboral en los estados de la India: un análisis de autocorrelación espacial"
+author: "Ágatha del Olmo Tirado"
+date: "Diciembre de 2026"
+lang: es
+abstract: |
+  Este trabajo analiza si la pobreza multidimensional y la migración laboral interestatal forman agrupaciones geográficas en los estados de la India, y cómo se relacionan entre sí. A partir de las estimaciones estatales del National Multidimensional Poverty Index 2023 y de los datos de migración laboral del censo de 2011, se aplican el índice de Moran global y los indicadores locales de asociación espacial (LISA). La pobreza muestra una autocorrelación espacial fuerte y significativa, con un núcleo de pobreza alta en el este y un clúster de pobreza baja en el sur. La migración laboral, en cambio, no presenta agrupación global significativa, aunque algunos estados destacan como valores atípicos locales. Entre estados, la pobreza y la proporción de migrantes laborales recibidos están correlacionadas negativamente. Los resultados sugieren que la migración laboral se dirige hacia los estados más desarrollados, mientras que las regiones más pobres quedan al margen de estos flujos, lo que podría reforzar las desigualdades territoriales existentes.
+keywords: "pobreza multidimensional, migración laboral, autocorrelación espacial, LISA, India"
+format:
+  pdf:
+    documentclass: article
+    papersize: a4
+    geometry: margin=2.5cm
+    fontsize: 11pt
+    number-sections: true
+    colorlinks: true
+    fig-pos: "H"
+    keep-tex: false
+execute:
+  echo: false
+  warning: false
+  message: false
+bibliography: references.bib
+---
+
+```{r setup}
+library(tidyverse)
+library(readxl)
+library(sf)
+library(geodata)
+library(spdep)
+library(rgeoda)
+library(knitr)
+
+theme_set(theme_minimal(base_size = 10))
+set.seed(2026)
+```
+
+```{r data}
+poverty <- read_excel("datafile.xls") |>
+  select(State, poverty = Poverty_Ratio_2022_23)
+
+migration <- read_delim("immigration_india.csv", delim = ";", show_col_types = FALSE) |>
+  rename(migrants = Persons)
+
+population <- read_excel("population_india.xlsx")
+
+# GADM keeps some areas whose border is disputed (codes Z01-Z09) outside
+# the India file. Arunachal Pradesh is one of them, so it is added back here.
+get_disputed <- function(code) {
+  for (lvl in c(1, 0)) {
+    url  <- sprintf("https://geodata.ucdavis.edu/gadm/gadm4.1/pck/gadm41_%s_%d_pk.rds", code, lvl)
+    file <- file.path(tempdir(), basename(url))
+    ok <- tryCatch({
+      if (!file.exists(file)) download.file(url, file, mode = "wb", quiet = TRUE)
+      TRUE
+    }, error = function(e) FALSE, warning = function(w) FALSE)
+    if (!ok) next
+    x <- st_as_sf(terra::unwrap(readRDS(file)))
+    name_col <- intersect(c("NAME_1", "COUNTRY", "NAME_0"), names(x))[1]
+    if (is.na(name_col)) next
+    return(st_sf(NAME_1 = x[[name_col]], geometry = st_geometry(x)))
+  }
+  NULL
+}
+
+disputed <- map(sprintf("Z%02d", 1:9), get_disputed) |> compact()
+disputed <- if (length(disputed) > 0) do.call(rbind, disputed) else NULL
+if (!is.null(disputed)) {
+  disputed <- disputed[disputed$NAME_1 %in% poverty$State, ]
+  message("Disputed areas added: ", paste(unique(disputed$NAME_1), collapse = ", "))
+}
+
+india_raw <- gadm(country = "IND", level = 1, path = tempdir()) |>
+  st_as_sf() |>
+  select(NAME_1)
+
+if (!is.null(disputed) && nrow(disputed) > 0) {
+  disputed <- st_transform(disputed, st_crs(india_raw))
+  st_geometry(disputed) <- attr(india_raw, "sf_column")
+  india_raw <- rbind(india_raw, disputed)
+}
+
+india_sf <- india_raw |>
+  st_make_valid() |>
+  mutate(NAME_1 = recode(NAME_1, "Ladakh" = "Jammu and Kashmir")) |>
+  group_by(NAME_1) |>
+  summarise(geometry = st_union(geometry), .groups = "drop")
+
+unmatched <- setdiff(poverty$State, india_sf$NAME_1)
+if (length(unmatched) > 0) {
+  warning("States without geometry: ", paste(unmatched, collapse = ", "))
+}
+
+india <- india_sf |>
+  inner_join(poverty, by = c("NAME_1" = "State")) |>
+  left_join(migration, by = c("NAME_1" = "State")) |>
+  left_join(population, by = c("NAME_1" = "State")) |>
+  mutate(migration_rate = migrants / Population * 100)
+
+outlier <- "Daman and Diu"
+india_main <- india |> filter(NAME_1 != outlier)
+n_units <- nrow(india_main)
+```
+
+```{r moran}
+nb <- poly2nb(india_main, queen = TRUE)
+lw <- nb2listw(nb, style = "W", zero.policy = TRUE)
+
+moran_row <- function(x, label) {
+  t  <- moran.test(x, lw, zero.policy = TRUE)
+  mc <- moran.mc(x, lw, nsim = 999, zero.policy = TRUE)
+  tibble(
+    Variable          = label,
+    `Moran's I`       = unname(t$estimate[1]),
+    `E[I]`            = unname(t$estimate[2]),
+    `z-score`         = unname(t$statistic),
+    `p (analítico)`   = t$p.value,
+    `p (permutaciones)` = mc$p.value
+  )
+}
+
+moran_tab <- bind_rows(
+  moran_row(india_main$poverty, "Tasa de pobreza (%)"),
+  moran_row(india_main$migration_rate, "Tasa de migración laboral (%)")
+)
+
+I_pov <- moran_tab$`Moran's I`[1]; p_pov <- moran_tab$`p (permutaciones)`[1]
+I_mig <- moran_tab$`Moran's I`[2]; p_mig <- moran_tab$`p (permutaciones)`[2]
+r_pm  <- cor(india_main$poverty, india_main$migration_rate)
+
+fmt  <- function(x, d = 2) formatC(x, format = "f", digits = d, decimal.mark = ",")
+fmtp <- function(p) ifelse(p < 0.001, "< 0,001", paste("=", fmt(p, 3)))
+```
+
+```{r lisa}
+w <- queen_weights(india_main)
+
+lisa_label <- function(var) {
+  l <- local_moran(w, india_main[var])
+  factor(lisa_labels(l)[lisa_clusters(l) + 1], levels = lisa_labels(l))
+}
+
+india_main <- india_main |>
+  mutate(lisa_poverty   = lisa_label("poverty"),
+         lisa_migration = lisa_label("migration_rate"))
+
+lisa_cols <- c("Not significant" = "#e0e0e0", "High-High" = "#d7191c",
+               "Low-Low" = "#2c7bb6", "Low-High" = "#abd9e9",
+               "High-Low" = "#fdae61", "Undefined" = "#bdbdbd",
+               "Isolated" = "#969696")
+```
+
+# Introducción
+
+La India combina un crecimiento económico rápido con desigualdades regionales profundas y persistentes. Estas disparidades determinan tanto dónde se concentra la pobreza como hacia dónde se desplaza la población para encontrar trabajo. La literatura no se pone de acuerdo sobre cómo se relacionan ambos fenómenos. Algunos autores presentan la movilidad laboral como causa de la pobreza, mientras que otros sostienen que esa visión se apoya en un sesgo político contra la migración y lo refuerza [@dehaan2011]. Además, migran personas de hogares pobres y ricos, por motivos distintos y hacia empleos distintos [@kundu2007].
+
+Este trabajo plantea dos preguntas. Primero, ¿forman la pobreza multidimensional y la migración laboral clústeres espaciales en los estados de la India? Segundo, ¿cómo se relacionan ambas en el espacio? Responderlas es relevante para la política pública: si la pobreza se concentra en regiones contiguas que la migración laboral evita, pueden hacer falta políticas territoriales además de políticas que faciliten la movilidad.
+
+Se utiliza la tasa de pobreza multidimensional, que recoge carencias en salud, educación y nivel de vida y no solo en ingresos [@ophi2024; @niti2023], y el número de trabajadores que se trasladaron a cada estado por motivos de empleo según el censo de 2011. La dependencia espacial se mide con el índice de Moran global [@moran1950] y los clústeres y valores atípicos locales se identifican con LISA [@anselin1995].
+
+# Revisión de la literatura
+
+## Migración y pobreza: perspectivas teóricas
+
+La teoría clásica del desarrollo considera la migración laboral un mecanismo que reduce la pobreza y la desigualdad regional. En el modelo de economía dual, el excedente de mano de obra pasa de la agricultura de baja productividad al sector moderno hasta que los salarios convergen [@lewis1954]. @harris1970 matizan esta visión: la migración responde al salario *esperado* y no al real, por lo que la gente sigue desplazándose a las ciudades aunque el desempleo urbano sea alto. Ambos modelos predicen que la población se mueve de las regiones pobres a las ricas y que ese movimiento debería reducir las brechas con el tiempo.
+
+Trabajos posteriores cuestionan que los más pobres puedan migrar realmente. Desplazarse tiene costes iniciales, riesgos y necesidades de información, y estas barreras pesan más sobre los hogares pobres. @bryan2014 muestran con un experimento en Bangladés que un pequeño incentivo para la migración estacional aumentó de forma notable la migración y el consumo, lo que sugiere que los hogares más pobres invierten poco en migrar incluso cuando es rentable, en parte por el riesgo y las restricciones de liquidez. Las redes de migrantes reducen estos costes, de modo que la migración tiende a concentrarse en comunidades que ya tienen migrantes en otros lugares [@mckenzie2007]. En la India, @munshi2016 sostienen que las redes rurales de aseguramiento basadas en la casta desincentivan la migración permanente, porque irse supone perder ese seguro. En conjunto, estos estudios indican que la pobreza puede ser a la vez un motivo para migrar y una barrera para hacerlo.
+
+## Medir la pobreza más allá de los ingresos
+
+Las medidas de ingreso o consumo solo recogen una parte de las carencias. A partir del enfoque de capacidades [@sen1999], @alkire2011 proponen un método de recuento que identifica como pobres a las personas que sufren varias carencias a la vez. Este método es la base del Índice de Pobreza Multidimensional global, que combina diez indicadores de salud, educación y nivel de vida [@alkire2014; @ophi2024]. El MPI nacional de la India adapta este marco y añade indicadores como la salud materna y las cuentas bancarias [@niti2023]. Usar una medida multidimensional es relevante en este estudio porque las decisiones de migrar no dependen solo de los ingresos, sino también del acceso a escuelas, sanidad y servicios básicos.
+
+## Desigualdad regional y migración interna en la India
+
+El crecimiento de la India desde los años noventa ha sido desigual entre estados. @datt2002 muestran que el efecto del crecimiento sobre la pobreza varió mucho entre estados según sus condiciones iniciales, como la alfabetización, la productividad agrícola y el desarrollo rural. @topalova2010 encuentra que la liberalización comercial redujo menos la pobreza en los distritos más expuestos a las rebajas arancelarias, y lo relaciona con la baja movilidad laboral entre regiones: cuando los trabajadores no pueden desplazarse, los shocks locales persisten.
+
+La migración interna en la India es además menor de lo que cabría esperar por su nivel de desarrollo. @kone2018 documentan que la migración entre estados es baja en comparación con la migración dentro de cada estado, y señalan como barreras internas el idioma, el acceso a prestaciones sociales ligado a cada estado y las redes sociales. Los datos del censo sobre motivos de migración y los flujos de pasajeros de ferrocarril indican que la migración laboral se dirige sobre todo desde estados del norte y el este, como Bihar y Uttar Pradesh, hacia Maharashtra, Gujarat, Delhi y los estados del sur [@economicsurvey2017; @tumbe2018]. Buena parte de estos desplazamientos son temporales o estacionales y el censo no los recoge del todo [@deshingkar2003; @imbert2020]. Los migrantes tienen además perfiles distintos: @kundu2007 muestran que migran tanto hogares pobres como acomodados, pero hacia empleos muy diferentes, mientras que @dehaan2011 advierte contra presentar la migración solo como un síntoma de pobreza.
+
+## Enfoques espaciales
+
+El análisis espacial parte de la idea de que los lugares cercanos tienden a parecerse más que los lejanos [@tobler1970]. El índice de Moran [@moran1950] mide esta dependencia a nivel global, mientras que los indicadores locales de asociación espacial identifican dónde se sitúan los clústeres y los valores atípicos [@anselin1995]. Estas herramientas se usan ampliamente para estudiar la geografía de la pobreza y del desarrollo regional, ya que revelan patrones que las medias estatales ocultan [@anselin1988; @anselin2006].
+
+Este estudio contribuye a la literatura combinando la medida de pobreza multidimensional con los datos censales de migración laboral en un marco espacial. En lugar de preguntarse si la migración causa la pobreza o al revés, plantea una pregunta descriptiva pero relevante para la política pública: si ambos fenómenos comparten la misma geografía.
+
+# Datos
+
+El análisis abarca `r n_units` estados y territorios de la unión. La @tbl-data resume las fuentes.
+
+| Variable | Fuente | Año |
+|---|---|---|
+| Tasa de pobreza multidimensional (%) | NITI Aayog, National MPI: A Progress Review 2023 | 2022–23 |
+| Personas que se trasladaron por trabajo | Censo de la India | 2011 |
+| Población | Censo de la India | 2011 |
+| Límites estatales | GADM nivel 1 (paquete `geodata`) | 4.1 |
+
+: Fuentes de datos {#tbl-data}
+
+La tasa de migración laboral es el número de migrantes laborales recibidos como porcentaje de la población de cada estado. Ladakh se trata como parte de Jammu y Cachemira, igual que en los datos de origen. Arunachal Pradesh, que GADM guarda aparte como zona con frontera en disputa, se añade a partir de los archivos de zonas en disputa de GADM, y los polígonos repetidos de un mismo estado se unen en una sola geometría. Daman y Diu se excluye del análisis porque su tasa de migración supera en más de tres desviaciones típicas la media, lo que distorsionaría tanto la correlación como los estadísticos espaciales.
+
+# Metodología
+
+Las relaciones espaciales se definen con una matriz de contigüidad *queen*: dos estados son vecinos si comparten un borde o un vértice. La matriz se estandariza por filas. Los territorios insulares (Andamán y Nicobar, Lakshadweep) no tienen vecinos y se mantienen con pesos nulos.
+
+La autocorrelación espacial global se mide con el índice de Moran [@moran1950]:
+
+$$
+I = \frac{n}{\sum_i \sum_j w_{ij}} \frac{\sum_i \sum_j w_{ij}(x_i - \bar{x})(x_j - \bar{x})}{\sum_i (x_i - \bar{x})^2}
+$$
+
+donde $x_i$ es el valor en el estado $i$ y $w_{ij}$ el peso espacial entre los estados $i$ y $j$. Los valores positivos indican que los valores parecidos se sitúan cerca. Bajo aleatoriedad espacial, el valor esperado es $-1/(n-1)$. Como el número de unidades es pequeño, la significación se evalúa de forma analítica y con un test de permutaciones de 999 simulaciones.
+
+Los patrones locales se identifican con LISA [@anselin1995], que clasifica cada estado como parte de un clúster Alto-Alto o Bajo-Bajo, o como valor atípico espacial Alto-Bajo o Bajo-Alto, cuando su estadístico local es significativo al 5%.
+
+# Resultados
+
+## Distribución espacial
+
+La @fig-maps muestra las dos variables. La pobreza se concentra claramente en el este y el centro del país, mientras que el sur presenta valores bajos de forma sistemática. La tasa de migración laboral sigue un patrón menos regular.
+
+```{r}
+#| label: fig-maps
+#| fig-cap: "Pobreza multidimensional y migración laboral en los estados de la India"
+#| fig-subcap:
+#|   - "Tasa de pobreza (%), 2022–23"
+#|   - "Tasa de migración laboral (%), 2011"
+#| layout-ncol: 2
+#| fig-width: 4
+#| fig-height: 4.5
+
+ggplot(india) +
+  geom_sf(aes(fill = poverty), colour = "white", linewidth = 0.1) +
+  scale_fill_viridis_c(option = "magma", direction = -1, name = "%") +
+  theme_void()
+
+ggplot(india_main) +
+  geom_sf(aes(fill = migration_rate), colour = "white", linewidth = 0.1) +
+  scale_fill_viridis_c(option = "mako", direction = -1, name = "%") +
+  theme_void()
+```
+
+Entre estados, la pobreza y la tasa de migración laboral están correlacionadas negativamente (r de Pearson = `r fmt(r_pm)`), como muestra la @fig-scatter: los estados con menos pobreza tienden a recibir una mayor proporción de migrantes laborales.
+
+```{r}
+#| label: fig-scatter
+#| fig-cap: "Tasa de pobreza y tasa de migración laboral por estado (sin Daman y Diu)"
+#| fig-width: 5.5
+#| fig-height: 3.5
+
+ggplot(india_main, aes(poverty, migration_rate)) +
+  geom_smooth(method = "lm", se = TRUE, colour = "grey40", linewidth = 0.5) +
+  geom_point(size = 2, colour = "#2c7bb6") +
+  labs(x = "Tasa de pobreza (%)", y = "Tasa de migración laboral (%)")
+```
+
+## Autocorrelación espacial global
+
+La @tbl-moran recoge los resultados del índice de Moran global. La pobreza presenta una autocorrelación espacial positiva fuerte y significativa (I = `r fmt(I_pov)`, p de permutaciones `r fmtp(p_pov)`): los estados pobres tienden a estar rodeados de otros estados pobres. La tasa de migración laboral no muestra agrupación global significativa (I = `r fmt(I_mig)`, p de permutaciones `r fmtp(p_mig)`).
+
+```{r}
+#| label: tbl-moran
+#| tbl-cap: "Índice de Moran global (contigüidad queen, estandarizada por filas)"
+
+kable(moran_tab, digits = 3, booktabs = TRUE)
+```
+
+## Clústeres locales
+
+La @fig-lisa muestra los resultados de LISA. En la pobreza aparece un clúster Alto-Alto en el este, con estados como Bihar, Jharkhand, Uttar Pradesh y Bengala Occidental, y un clúster Bajo-Bajo en el sur, con Kerala, Tamil Nadu y Karnataka. En la migración laboral, el este forma un clúster Bajo-Bajo, mientras que Mizoram destaca como valor atípico Alto-Bajo y Haryana como Bajo-Alto.
+
+```{r}
+#| label: fig-lisa
+#| fig-cap: "Mapas de clústeres LISA (nivel de significación del 5%)"
+#| fig-subcap:
+#|   - "Tasa de pobreza"
+#|   - "Tasa de migración laboral"
+#| layout-ncol: 2
+#| fig-width: 4
+#| fig-height: 4.5
+
+lisa_es <- c("Not significant" = "No significativo", "High-High" = "Alto-Alto",
+             "Low-Low" = "Bajo-Bajo", "Low-High" = "Bajo-Alto",
+             "High-Low" = "Alto-Bajo", "Undefined" = "Indefinido",
+             "Isolated" = "Aislado")
+
+lisa_map <- function(var) {
+  ggplot(india_main) +
+    geom_sf(aes(fill = .data[[var]]), colour = "white", linewidth = 0.1) +
+    scale_fill_manual(values = lisa_cols, labels = function(x) unname(lisa_es[x]), name = NULL, drop = TRUE) +
+    theme_void() +
+    theme(legend.position = "bottom")
+}
+
+lisa_map("lisa_poverty")
+lisa_map("lisa_migration")
+```
+
+# Discusión
+
+Los resultados apuntan a una división territorial clara. La pobreza en la India no se distribuye al azar, sino que se concentra en un bloque contiguo de estados del este, mientras que el sur forma un clúster de pobreza baja. Este patrón es coherente con diferencias regionales históricas en inversión pública, desarrollo industrial, alfabetización y acceso a servicios básicos.
+
+La migración laboral no sigue un patrón tan estructurado, lo que sugiere que responde a factores menos ligados a la geografía, como las redes sociales, las prestaciones ligadas a cada estado, las conexiones de transporte o mercados laborales concretos [@mckenzie2007; @kone2018]. Sin embargo, la correlación negativa entre pobreza y migración es coherente con la dirección que predicen los modelos clásicos: los migrantes tienden a dirigirse hacia los estados más desarrollados [@harris1970; @economicsurvey2017]. Al mismo tiempo, la propia pobreza puede actuar como barrera. Las regiones más pobres son destinos menos atractivos, y los hogares más pobres pueden no tener recursos ni seguro para migrar [@bryan2014; @munshi2016; @dehaan2011; @marchang2017]. La ausencia de agrupación significativa en la migración puede deberse también en parte a la medición: el censo infravalora la migración temporal y estacional, especialmente frecuente en los estados más pobres [@deshingkar2003; @imbert2020].
+
+Para la política pública, esto implica que la movilidad por sí sola difícilmente cerrará las brechas regionales, como sugiere también @topalova2010 para los efectos regionales de la liberalización comercial. Si la migración laboral evita las regiones más pobres, pueden hacer falta políticas territoriales que amplíen las oportunidades en el este, junto con medidas que hagan la migración más segura e inclusiva.
+
+# Limitaciones
+
+Conviene tener en cuenta tres limitaciones. Primero, los datos de migración proceden del censo de 2011 y la pobreza se mide en 2022–23, por lo que ambas variables no describen el mismo momento. Segundo, los resultados muestran asociación espacial, no causalidad. Tercero, con `r n_units` unidades, los tests espaciales tienen una potencia estadística limitada y los resultados pueden depender de la definición de vecindad elegida.
+
+# Conclusiones
+
+La pobreza multidimensional en la India está fuertemente agrupada en el espacio, con un núcleo de pobreza alta en el este y un clúster de pobreza baja en el sur. La migración laboral está menos estructurada espacialmente, pero se asocia negativamente con la pobreza, lo que sugiere que los migrantes se desplazan hacia los estados más desarrollados mientras las regiones más pobres quedan al margen de estos flujos. El análisis espacial ofrece una forma sencilla y transparente de identificar dónde es más necesaria la atención de la política pública.
+
+# Referencias {.unnumbered}
+
+::: {#refs}
+:::

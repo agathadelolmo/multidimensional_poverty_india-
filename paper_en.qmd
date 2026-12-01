@@ -1,0 +1,311 @@
+---
+title: "Multidimensional Poverty and Labour Migration across Indian States: A Spatial Autocorrelation Analysis"
+author: "Ágatha del Olmo Tirado"
+date: "December 2026"
+abstract: |
+  This paper examines whether multidimensional poverty and interstate labour migration cluster geographically across Indian states, and how the two are related. Using state-level poverty estimates from the National Multidimensional Poverty Index 2023 and labour migration data from the 2011 Census, I apply global Moran's I and Local Indicators of Spatial Association (LISA). Poverty shows strong and significant spatial clustering, with a high-poverty core in the east and a low-poverty cluster in the south. Labour migration, by contrast, shows no significant global clustering, although some states stand out as local outliers. Across states, poverty and the share of incoming labour migrants are negatively correlated. The results suggest that labour migration flows towards more developed states, while the poorest regions remain outside these flows, which could reinforce existing territorial inequalities.
+keywords: "multidimensional poverty, labour migration, spatial autocorrelation, LISA, India"
+format:
+  pdf:
+    documentclass: article
+    papersize: a4
+    geometry: margin=2.5cm
+    fontsize: 11pt
+    number-sections: true
+    colorlinks: true
+    fig-pos: "H"
+    keep-tex: false
+execute:
+  echo: false
+  warning: false
+  message: false
+bibliography: references.bib
+---
+
+```{r setup}
+library(tidyverse)
+library(readxl)
+library(sf)
+library(geodata)
+library(spdep)
+library(rgeoda)
+library(knitr)
+
+theme_set(theme_minimal(base_size = 10))
+set.seed(2026)
+```
+
+```{r data}
+poverty <- read_excel("datafile.xls") |>
+  select(State, poverty = Poverty_Ratio_2022_23)
+
+migration <- read_delim("immigration_india.csv", delim = ";", show_col_types = FALSE) |>
+  rename(migrants = Persons)
+
+population <- read_excel("population_india.xlsx")
+
+# GADM keeps some areas whose border is disputed (codes Z01-Z09) outside
+# the India file. Arunachal Pradesh is one of them, so it is added back here.
+get_disputed <- function(code) {
+  for (lvl in c(1, 0)) {
+    url  <- sprintf("https://geodata.ucdavis.edu/gadm/gadm4.1/pck/gadm41_%s_%d_pk.rds", code, lvl)
+    file <- file.path(tempdir(), basename(url))
+    ok <- tryCatch({
+      if (!file.exists(file)) download.file(url, file, mode = "wb", quiet = TRUE)
+      TRUE
+    }, error = function(e) FALSE, warning = function(w) FALSE)
+    if (!ok) next
+    x <- st_as_sf(terra::unwrap(readRDS(file)))
+    name_col <- intersect(c("NAME_1", "COUNTRY", "NAME_0"), names(x))[1]
+    if (is.na(name_col)) next
+    return(st_sf(NAME_1 = x[[name_col]], geometry = st_geometry(x)))
+  }
+  NULL
+}
+
+disputed <- map(sprintf("Z%02d", 1:9), get_disputed) |> compact()
+disputed <- if (length(disputed) > 0) do.call(rbind, disputed) else NULL
+if (!is.null(disputed)) {
+  disputed <- disputed[disputed$NAME_1 %in% poverty$State, ]
+  message("Disputed areas added: ", paste(unique(disputed$NAME_1), collapse = ", "))
+}
+
+india_raw <- gadm(country = "IND", level = 1, path = tempdir()) |>
+  st_as_sf() |>
+  select(NAME_1)
+
+if (!is.null(disputed) && nrow(disputed) > 0) {
+  disputed <- st_transform(disputed, st_crs(india_raw))
+  st_geometry(disputed) <- attr(india_raw, "sf_column")
+  india_raw <- rbind(india_raw, disputed)
+}
+
+india_sf <- india_raw |>
+  st_make_valid() |>
+  mutate(NAME_1 = recode(NAME_1, "Ladakh" = "Jammu and Kashmir")) |>
+  group_by(NAME_1) |>
+  summarise(geometry = st_union(geometry), .groups = "drop")
+
+unmatched <- setdiff(poverty$State, india_sf$NAME_1)
+if (length(unmatched) > 0) {
+  warning("States without geometry: ", paste(unmatched, collapse = ", "))
+}
+
+india <- india_sf |>
+  inner_join(poverty, by = c("NAME_1" = "State")) |>
+  left_join(migration, by = c("NAME_1" = "State")) |>
+  left_join(population, by = c("NAME_1" = "State")) |>
+  mutate(migration_rate = migrants / Population * 100)
+
+outlier <- "Daman and Diu"
+india_main <- india |> filter(NAME_1 != outlier)
+n_units <- nrow(india_main)
+```
+
+```{r moran}
+nb <- poly2nb(india_main, queen = TRUE)
+lw <- nb2listw(nb, style = "W", zero.policy = TRUE)
+
+moran_row <- function(x, label) {
+  t  <- moran.test(x, lw, zero.policy = TRUE)
+  mc <- moran.mc(x, lw, nsim = 999, zero.policy = TRUE)
+  tibble(
+    Variable          = label,
+    `Moran's I`       = unname(t$estimate[1]),
+    `E[I]`            = unname(t$estimate[2]),
+    `z-score`         = unname(t$statistic),
+    `p (analytical)`  = t$p.value,
+    `p (permutation)` = mc$p.value
+  )
+}
+
+moran_tab <- bind_rows(
+  moran_row(india_main$poverty, "Poverty headcount (%)"),
+  moran_row(india_main$migration_rate, "Labour migration rate (%)")
+)
+
+I_pov <- moran_tab$`Moran's I`[1]; p_pov <- moran_tab$`p (permutation)`[1]
+I_mig <- moran_tab$`Moran's I`[2]; p_mig <- moran_tab$`p (permutation)`[2]
+r_pm  <- cor(india_main$poverty, india_main$migration_rate)
+
+fmt  <- function(x, d = 2) formatC(x, format = "f", digits = d)
+fmtp <- function(p) ifelse(p < 0.001, "< 0.001", paste("=", fmt(p, 3)))
+```
+
+```{r lisa}
+w <- queen_weights(india_main)
+
+lisa_label <- function(var) {
+  l <- local_moran(w, india_main[var])
+  factor(lisa_labels(l)[lisa_clusters(l) + 1], levels = lisa_labels(l))
+}
+
+india_main <- india_main |>
+  mutate(lisa_poverty   = lisa_label("poverty"),
+         lisa_migration = lisa_label("migration_rate"))
+
+lisa_cols <- c("Not significant" = "#e0e0e0", "High-High" = "#d7191c",
+               "Low-Low" = "#2c7bb6", "Low-High" = "#abd9e9",
+               "High-Low" = "#fdae61", "Undefined" = "#bdbdbd",
+               "Isolated" = "#969696")
+```
+
+# Introduction
+
+India combines rapid economic growth with deep and persistent regional inequalities. These disparities shape both where poverty concentrates and where people move to find work. The literature disagrees on how the two are linked. Some authors present labour mobility as a cause of poverty, while others argue that this view rests on, and reinforces, a political bias against migration [@dehaan2011]. Migration also comes from both poor and rich households, for different reasons and into different kinds of jobs [@kundu2007].
+
+This paper asks two questions. First, do multidimensional poverty and labour migration form spatial clusters across Indian states? Second, how are the two related across space? Answering them matters for policy: if poverty is concentrated in contiguous regions that labour migration bypasses, place-based policies may be needed alongside policies that support mobility.
+
+I use the multidimensional poverty headcount, which captures deprivations in health, education and living standards rather than income alone [@ophi2024; @niti2023], and the number of workers who moved into each state for employment according to the 2011 Census. I measure spatial dependence with global Moran's I [@moran1950] and identify local clusters and outliers with LISA [@anselin1995].
+
+# Literature review
+
+## Migration and poverty: theoretical perspectives
+
+Classical development theory sees labour migration as a mechanism that reduces poverty and regional inequality. In the dual-economy model, surplus labour moves from low-productivity agriculture to the modern sector until wages converge [@lewis1954]. @harris1970 refine this view: migration responds to *expected* rather than actual wages, so people keep moving to urban areas even when urban unemployment is high. Both models predict that people move from poorer to richer regions, and that this movement should narrow gaps over time.
+
+Later work questions whether the poorest can actually migrate. Moving has upfront costs, risks and information requirements, and these barriers fall hardest on poor households. @bryan2014 show experimentally in Bangladesh that a small incentive to migrate seasonally substantially increased migration and consumption, suggesting that the poorest households under-invest in migration even when it is profitable, partly because of risk and liquidity constraints. Migrant networks reduce these costs, which means that migration tends to concentrate among communities that already have migrants elsewhere [@mckenzie2007]. In India, @munshi2016 argue that caste-based rural insurance networks discourage permanent migration, because leaving means losing access to that insurance. Together, these studies suggest that poverty can be both a reason to migrate and a barrier to doing so.
+
+## Measuring poverty beyond income
+
+Income or consumption measures capture only part of deprivation. Building on the capability approach [@sen1999], @alkire2011 propose a counting method that identifies people as poor when they face several simultaneous deprivations. This method underpins the global Multidimensional Poverty Index, which combines ten indicators across health, education and living standards [@alkire2014; @ophi2024]. India's national MPI adapts this framework and adds indicators such as maternal health and bank accounts [@niti2023]. Using a multidimensional measure matters for this study because migration decisions depend not only on income but also on access to schools, health care and basic services.
+
+## Regional inequality and internal migration in India
+
+India's growth since the 1990s has been uneven across states. @datt2002 show that the poverty-reducing effect of growth varied widely across states, depending on initial conditions such as literacy, agricultural productivity and rural development. @topalova2010 finds that trade liberalisation reduced poverty less in districts more exposed to tariff cuts, and links this to low labour mobility across regions: when workers cannot move, local shocks persist.
+
+Internal migration in India is also lower than its level of development would suggest. @kone2018 document that interstate migration is low compared with migration within states, and point to language, state-specific access to welfare benefits and social networks as internal barriers. Census data on reasons for migration and railway passenger flows indicate that labour migration is heavily directed from northern and eastern states such as Bihar and Uttar Pradesh towards Maharashtra, Gujarat, Delhi and the southern states [@economicsurvey2017; @tumbe2018]. Much of this movement is short-term or seasonal and not fully captured by census data [@deshingkar2003; @imbert2020]. Migrants also come from different backgrounds: @kundu2007 show that both poor and better-off households migrate, but into very different types of jobs, while @dehaan2011 warns against framing migration only as a symptom of poverty.
+
+## Spatial approaches
+
+Spatial analysis starts from the idea that nearby places tend to be more alike than distant ones [@tobler1970]. Moran's I [@moran1950] measures this dependence globally, while Local Indicators of Spatial Association identify where clusters and outliers are located [@anselin1995]. These tools are widely used to study the geography of poverty and regional development, since they reveal patterns that state-level averages hide [@anselin1988; @anselin2006].
+
+This study contributes to the literature by combining the multidimensional poverty measure with census data on labour migration in a spatial framework. Instead of asking whether migration causes poverty or the reverse, it asks a descriptive but policy-relevant question: whether both phenomena share the same geography.
+
+# Data
+
+The analysis covers `r n_units` Indian states and union territories. @tbl-data summarises the sources.
+
+| Variable | Source | Year |
+|---|---|---|
+| Multidimensional poverty headcount ratio (%) | NITI Aayog, National MPI: A Progress Review 2023 | 2022–23 |
+| Persons who moved in for work | Census of India | 2011 |
+| Population | Census of India | 2011 |
+| State boundaries | GADM level 1 (`geodata` package) | 4.1 |
+
+: Data sources {#tbl-data}
+
+The labour migration rate is the number of incoming labour migrants as a percentage of each state's population. Ladakh is treated as part of Jammu and Kashmir, as in the source data. Arunachal Pradesh, which GADM stores separately as an area with a disputed border, is added back from GADM's disputed-area files, and repeated boundary polygons for the same state are merged into a single geometry. Daman and Diu is excluded from the analysis because its migration rate is more than three standard deviations above the mean, which would distort both the correlation and the spatial statistics.
+
+# Methodology
+
+Spatial relationships are defined with a queen contiguity matrix: two states are neighbours if they share a border or a vertex. The matrix is row-standardised. Island territories (Andaman and Nicobar, Lakshadweep) have no neighbours and are kept with zero weights.
+
+Global spatial autocorrelation is measured with Moran's I [@moran1950]:
+
+$$
+I = \frac{n}{\sum_i \sum_j w_{ij}} \frac{\sum_i \sum_j w_{ij}(x_i - \bar{x})(x_j - \bar{x})}{\sum_i (x_i - \bar{x})^2}
+$$
+
+where $x_i$ is the value in state $i$ and $w_{ij}$ the spatial weight between states $i$ and $j$. Positive values indicate that similar values are located near each other. Under spatial randomness, the expected value is $-1/(n-1)$. Because the number of units is small, significance is assessed both analytically and with a permutation test of 999 simulations.
+
+Local patterns are identified with LISA [@anselin1995], which classifies each state as part of a High-High or Low-Low cluster, or as a High-Low or Low-High spatial outlier, when its local statistic is significant at the 5% level.
+
+# Results
+
+## Spatial distribution
+
+@fig-maps shows the two variables. Poverty is visibly concentrated in the east and centre of the country, while the south shows consistently low values. Labour migration rates follow a less regular pattern.
+
+```{r}
+#| label: fig-maps
+#| fig-cap: "Multidimensional poverty and labour migration across Indian states"
+#| fig-subcap:
+#|   - "Poverty headcount (%), 2022–23"
+#|   - "Labour migration rate (%), 2011"
+#| layout-ncol: 2
+#| fig-width: 4
+#| fig-height: 4.5
+
+ggplot(india) +
+  geom_sf(aes(fill = poverty), colour = "white", linewidth = 0.1) +
+  scale_fill_viridis_c(option = "magma", direction = -1, name = "%") +
+  theme_void()
+
+ggplot(india_main) +
+  geom_sf(aes(fill = migration_rate), colour = "white", linewidth = 0.1) +
+  scale_fill_viridis_c(option = "mako", direction = -1, name = "%") +
+  theme_void()
+```
+
+Across states, poverty and the labour migration rate are negatively correlated (Pearson's r = `r fmt(r_pm)`), as shown in @fig-scatter: states with lower poverty tend to receive a larger share of labour migrants.
+
+```{r}
+#| label: fig-scatter
+#| fig-cap: "Poverty headcount and labour migration rate by state (excluding Daman and Diu)"
+#| fig-width: 5.5
+#| fig-height: 3.5
+
+ggplot(india_main, aes(poverty, migration_rate)) +
+  geom_smooth(method = "lm", se = TRUE, colour = "grey40", linewidth = 0.5) +
+  geom_point(size = 2, colour = "#2c7bb6") +
+  labs(x = "Poverty headcount (%)", y = "Labour migration rate (%)")
+```
+
+## Global spatial autocorrelation
+
+@tbl-moran reports the global Moran's I statistics. Poverty shows strong and significant positive spatial autocorrelation (I = `r fmt(I_pov)`, permutation p `r fmtp(p_pov)`): poor states tend to be surrounded by other poor states. The labour migration rate shows no significant global clustering (I = `r fmt(I_mig)`, permutation p `r fmtp(p_mig)`).
+
+```{r}
+#| label: tbl-moran
+#| tbl-cap: "Global Moran's I (queen contiguity, row-standardised)"
+
+kable(moran_tab, digits = 3, booktabs = TRUE)
+```
+
+## Local clusters
+
+@fig-lisa shows the LISA results. For poverty, a High-High cluster appears in the east, including states such as Bihar, Jharkhand, Uttar Pradesh and West Bengal, and a Low-Low cluster appears in the south, including Kerala, Tamil Nadu and Karnataka. For labour migration, the east forms a Low-Low cluster, while Mizoram stands out as a High-Low outlier and Haryana as a Low-High outlier.
+
+```{r}
+#| label: fig-lisa
+#| fig-cap: "LISA cluster maps (5% significance level)"
+#| fig-subcap:
+#|   - "Poverty headcount"
+#|   - "Labour migration rate"
+#| layout-ncol: 2
+#| fig-width: 4
+#| fig-height: 4.5
+
+lisa_map <- function(var) {
+  ggplot(india_main) +
+    geom_sf(aes(fill = .data[[var]]), colour = "white", linewidth = 0.1) +
+    scale_fill_manual(values = lisa_cols, name = NULL, drop = TRUE) +
+    theme_void() +
+    theme(legend.position = "bottom")
+}
+
+lisa_map("lisa_poverty")
+lisa_map("lisa_migration")
+```
+
+# Discussion
+
+The results point to a clear territorial divide. Poverty in India is not randomly distributed but concentrated in a contiguous block of eastern states, while the south forms a cluster of low poverty. This pattern is consistent with long-standing regional differences in public investment, industrial development, literacy and access to basic services.
+
+Labour migration does not follow the same structured pattern, which suggests that it responds to factors that are less tied to geography, such as social networks, state-specific welfare rules, transport links or particular labour markets [@mckenzie2007; @kone2018]. However, the negative correlation between poverty and migration is consistent with the direction predicted by classical models: migrants tend to move towards more developed states [@harris1970; @economicsurvey2017]. At the same time, poverty may itself act as a barrier. Poorer regions are less attractive destinations, and the poorest households may lack the resources or insurance to migrate at all [@bryan2014; @munshi2016; @dehaan2011; @marchang2017]. The absence of significant clustering in migration may also partly reflect measurement: census data understate short-term and seasonal migration, which is particularly common in the poorest states [@deshingkar2003; @imbert2020].
+
+For policy, this implies that mobility alone is unlikely to close regional gaps, as @topalova2010 also suggests for the regional effects of trade liberalisation. If labour migration bypasses the poorest regions, place-based policies that expand opportunities in the east may be needed alongside measures that make migration safer and more inclusive.
+
+# Limitations
+
+Three limitations should be kept in mind. First, migration data come from the 2011 Census, while poverty is measured in 2022–23, so the two variables do not describe the same moment. Second, the results show spatial association, not causation. Third, with `r n_units` units, spatial tests have limited statistical power, and results may be sensitive to the choice of spatial weights.
+
+# Conclusion
+
+Multidimensional poverty in India is strongly clustered in space, with a high-poverty core in the east and a low-poverty cluster in the south. Labour migration is less spatially structured, but it is negatively associated with poverty, suggesting that migrants move towards more developed states while the poorest regions remain at the margins of these flows. Spatial analysis offers a simple and transparent way to identify where policy attention is most needed.
+
+# References {.unnumbered}
+
+::: {#refs}
+:::
